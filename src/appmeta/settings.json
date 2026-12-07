@@ -1,0 +1,31 @@
+{
+  "format_version": 1,
+  "version": 1,
+  "fields": {
+    "services": {
+      "type": "enum",
+      "label": "Services",
+      "description": "Which services the bar watches. Applies the next time the app starts.",
+      "default": "dev",
+      "options": [
+        { "value": "dev", "label": "Dev team" },
+        { "value": "office", "label": "Office" },
+        { "value": "ai", "label": "AI" }
+      ]
+    },
+    "chime": {
+      "type": "boolean",
+      "label": "Chime on a new incident",
+      "default": true
+    },
+    "poll_minutes": {
+      "type": "integer",
+      "label": "Check every, minutes",
+      "description": "A full round takes about 10 seconds. Applies the next time the app starts.",
+      "default": 3,
+      "min": 2,
+      "max": 15,
+      "step": 1
+    }
+  }
+}

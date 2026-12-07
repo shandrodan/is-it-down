@@ -1,0 +1,285 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Is It Down? prototype</title>
+<!--
+  BUSY Bar screen prototype. Spec and rules: PROTOTYPE.md (Home Repo root).
+  Copy to apps/<app>/prototype/index.html, edit STATES at the bottom, open it in a browser.
+  Draw only in device pixels: front 72×16 (RGB LEDs), back 160×80 (16 greys, right 12 px = status bar).
+-->
+<style>
+  :root { --page: #0b0b0b; --text: #cfcfcf; --muted: #7a7a7a; --warn: #ffb000; --edge: #1c1c1c; }
+  * { box-sizing: border-box; }
+  body { margin: 0; padding: 24px 16px; background: var(--page); color: var(--muted);
+         font: 13px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace; }
+  h1 { margin: 0 0 24px; font-size: 14px; font-weight: 600; color: var(--text); }
+  .state { margin: 0 0 40px; }
+  .state h2 { margin: 0 0 10px; font-size: 13px; font-weight: 600; color: var(--text); }
+  .row { display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start; }
+  .screen { max-width: 100%; }
+  .bezel { display: inline-block; max-width: 100%; padding: 16px; background: #000;
+           border: 1px solid var(--edge); border-radius: 12px; }
+  canvas { display: block; max-width: 100%; height: auto; }
+  .meta { margin-top: 6px; }
+  .warn { color: var(--warn); }
+</style>
+</head>
+<body>
+<h1 id="title">BUSY Bar prototype</h1>
+<main id="states"></main>
+
+<script>
+// ---------- Device spec (do not change: these are the hardware) ----------
+const SPEC = {
+  front: { w: 72, h: 16, cell: 10, dot: 8, radius: 2, offLed: "#0c0c0c", litLimit: 0.30 },
+  back:  { w: 160, h: 80, cell: 4, levels: 16, statusBar: 12 },
+};
+
+// Firmware fonts by line height (px). Browser fonts only approximate the firmware's bitmap fonts:
+// the layout is right, the glyph shapes are not. Exact letterforms need pixel-art type (PROTOTYPE.md Rule 3).
+const FONTS = {
+  tiny:        { px: 6,  css: "600 6px ui-monospace, monospace" },
+  small:       { px: 9,  css: "500 9px ui-monospace, monospace" },
+  normal:      { px: 11, css: "500 11px ui-monospace, monospace" },
+  condensed:   { px: 11, css: "500 11px 'Arial Narrow', ui-monospace, monospace" },
+  bold:        { px: 11, css: "800 11px ui-monospace, monospace" },
+  superscript: { px: 11, css: "500 8px ui-monospace, monospace" },
+  global:      { px: 11, css: "500 11px system-ui, sans-serif" },
+  large:       { px: 13, css: "700 13px ui-monospace, monospace" },
+  extra_large: { px: 14, css: "800 14px ui-monospace, monospace" }, // caps and digits only
+};
+
+// ---------- Drawing surface in device pixels ----------
+function surface(kind) {
+  const s = SPEC[kind];
+  const canvas = document.createElement("canvas");
+  canvas.width = s.w; canvas.height = s.h;
+  const ctx = canvas.getContext("2d", { willReadFrequently: true });
+  ctx.imageSmoothingEnabled = false;
+  ctx.fillStyle = "#000000"; // Rule 1: the background is unlit
+  ctx.fillRect(0, 0, s.w, s.h);
+
+  const api = {
+    kind, w: s.w, h: s.h, ctx,
+    // Drawable width: the back screen loses its right 12 px to the firmware status bar.
+    appW: kind === "back" ? s.w - s.statusBar : s.w,
+
+    px(x, y, color) { ctx.fillStyle = color; ctx.fillRect(x | 0, y | 0, 1, 1); },
+
+    rect(x, y, w, h, color) { ctx.fillStyle = color; ctx.fillRect(x | 0, y | 0, w | 0, h | 0); },
+
+    // Crisp text: rendered with an alpha threshold, so there's no anti-aliasing (LEDs are on or off).
+    // align: "left" | "center" | "right". y is the top of the line box.
+    text(str, x, y, { font = "small", color = "#FFFFFFFF", align = "left" } = {}) {
+      const f = FONTS[font];
+      const tmp = document.createElement("canvas");
+      tmp.width = s.w; tmp.height = s.h;
+      const t = tmp.getContext("2d");
+      t.font = f.css; t.textBaseline = "top"; t.textAlign = align; t.fillStyle = "#fff";
+      t.fillText(str, x, y + Math.max(0, Math.round((f.px - parseInt(f.css.match(/(\d+)px/)[1], 10)) / 2)));
+      const d = t.getImageData(0, 0, s.w, s.h).data;
+      ctx.fillStyle = color;
+      for (let i = 0; i < d.length; i += 4) {
+        if (d[i + 3] >= 128) ctx.fillRect((i / 4) % s.w, Math.floor(i / 4 / s.w), 1, 1);
+      }
+    },
+
+    // Width in device pixels, for checking that text fits (the firmware uses measure() from busy-lib).
+    measure(str, font = "small") { ctx.font = FONTS[font].css; return Math.ceil(ctx.measureText(str).width); },
+
+    // Pixel art from a string grid: "." = off, any other char = a key in the palette.
+    sprite(rows, x, y, palette) {
+      rows.forEach((row, j) => [...row].forEach((ch, i) => {
+        if (ch !== "." && palette[ch]) api.px(x + i, y + j, palette[ch]);
+      }));
+    },
+
+    // Image (PNG pixel art from src/images/). Draws at 1:1, no smoothing.
+    image(img, x, y) { ctx.drawImage(img, x | 0, y | 0); },
+  };
+  return api;
+}
+
+// ---------- LED / OLED preview ----------
+function preview(kind, draw, t) {
+  const s = SPEC[kind];
+  const src = surface(kind);
+  draw(src, t);
+  const data = src.ctx.getImageData(0, 0, s.w, s.h).data;
+
+  const out = document.createElement("canvas");
+  out.width = s.w * s.cell; out.height = s.h * s.cell;
+  out.setAttribute("role", "img");
+  out.setAttribute("aria-label", `${kind} screen ${s.w}×${s.h}`);
+  const o = out.getContext("2d");
+  o.fillStyle = "#000"; o.fillRect(0, 0, out.width, out.height);
+
+  let lit = 0, statusBarTouched = 0;
+  for (let y = 0; y < s.h; y++) for (let x = 0; x < s.w; x++) {
+    const i = (y * s.w + x) * 4;
+    let r = data[i], g = data[i + 1], b = data[i + 2];
+    const on = r + g + b > 0;
+    if (on) lit++;
+
+    if (kind === "front") {
+      // RGB LED: a rounded dot per pixel; unlit LEDs show as a faint grid (?grid=0 hides it).
+      const color = on ? `rgb(${r},${g},${b})` : (SHOW_GRID ? s.offLed : null);
+      if (!color) continue;
+      const pad = (s.cell - s.dot) / 2;
+      o.fillStyle = color; o.beginPath();
+      o.roundRect(x * s.cell + pad, y * s.cell + pad, s.dot, s.dot, s.radius); o.fill();
+    } else {
+      // OLED: continuous pixels, quantized to 16 grey levels (0, 17, 34 … 255).
+      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      const v = Math.round(lum / 17) * 17;
+      if (x >= s.w - s.statusBar && on) statusBarTouched++;
+      if (v === 0) continue;
+      o.fillStyle = `rgb(${v},${v},${v})`;
+      o.fillRect(x * s.cell, y * s.cell, s.cell, s.cell);
+    }
+  }
+
+  if (kind === "back") {
+    // Mark the firmware status bar (not part of the app's canvas).
+    o.strokeStyle = "#3a3a3a"; o.setLineDash([4, 4]); o.lineWidth = 1;
+    const sx = (s.w - s.statusBar) * s.cell + 0.5;
+    o.strokeRect(sx, 0.5, s.statusBar * s.cell - 1, out.height - 1);
+  }
+
+  const total = s.w * s.h;
+  const pct = lit / total;
+  const meta = document.createElement("div");
+  meta.className = "meta";
+  const notes = [`${kind} ${s.w}×${s.h}`, `lit ${(pct * 100).toFixed(1)}% (${lit}/${total})`];
+  if (kind === "front" && pct > s.litLimit) notes.push(`<span class="warn">over the ${s.litLimit * 100}% resting limit</span>`);
+  if (statusBarTouched) notes.push(`<span class="warn">${statusBarTouched} px drawn in the status bar</span>`);
+  meta.innerHTML = notes.join(" · ");
+  return { out, meta };
+}
+
+const params = new URLSearchParams(location.search);
+const SHOW_GRID = params.get("grid") !== "0";
+
+function mount(states) {
+  const root = document.getElementById("states");
+  states.forEach((st) => {
+    const sec = document.createElement("section");
+    sec.className = "state";
+    sec.innerHTML = `<h2>${st.name}</h2>`;
+    const row = document.createElement("div");
+    row.className = "row";
+    sec.append(row);
+    root.append(sec);
+
+    const slots = ["front", "back"].filter((k) => st[k]).map((kind) => {
+      const wrap = document.createElement("div");
+      wrap.className = "screen";
+      const bezel = document.createElement("div");
+      bezel.className = "bezel";
+      wrap.append(bezel);
+      row.append(wrap);
+      return { kind, wrap, bezel };
+    });
+
+    const paint = (t) => slots.forEach(({ kind, wrap, bezel }) => {
+      const { out, meta } = preview(kind, st[kind], t);
+      bezel.replaceChildren(out);
+      wrap.querySelector(".meta")?.remove();
+      wrap.append(meta);
+    });
+
+    paint(0);
+    // Motion: fps defaults to 3.5, the device's full-frame JS redraw rate. Higher only for .anim previews.
+    if (st.animate) {
+      const fps = st.fps ?? 3.5;
+      const start = performance.now();
+      setInterval(() => paint(performance.now() - start), 1000 / fps);
+    }
+  });
+}
+
+// ---------- Your app: edit below ----------
+// Is It Down?: six service letter tiles on the front, one incident line when something is wrong, and a
+// list on the back. Colours: green ok, amber degraded, red outage, blue maintenance, grey unknown.
+const GREEN = "#3DDC84", AMBER = "#FFB000", RED = "#FF2020", BLUE = "#2080FF", GREY = "#888888", DIM = "#555555";
+const hex = (c, a = "FF") => `${c}${a}`;
+
+// Six tiles spread evenly across 72 px, each centred on its slot. states: [letters, color, alpha]
+function tiles(s, list) {
+  const n = list.length;
+  list.forEach(([letters, color, alpha = "FF"], i) => {
+    const w = s.measure(letters, "small");
+    const cx = Math.round((72 * (i + 0.5)) / n);
+    s.text(letters, cx - Math.round(w / 2), 3, { font: "small", color: hex(color, alpha) });
+  });
+}
+
+// Status mark (10 px at the left) and the name in bold white beside it. No scrolling.
+function nameLine(s, name, state) {
+  const red = state === "major" || state === "critical", amber = state === "minor";
+  const c = red ? RED : amber ? AMBER : state === "maintenance" ? BLUE : state === "unknown" ? GREY : GREEN;
+  if (red || amber) { s.rect(4, 3, 3, 7, hex(c)); s.rect(4, 11, 3, 2, hex(c)); }
+  else s.rect(4, 5, 6, 6, hex(c));
+  s.text(name, 12, 2, { font: "bold", color: hex("FFFFFF") });
+}
+
+const OK_TILES = [["GH", GREEN, "FF"], ["CF", GREEN, "9A"], ["AI", GREEN, "9A"], ["CL", GREEN, "9A"], ["SL", GREEN, "9A"], ["ZM", GREEN, "9A"]];
+
+const STATES = [
+  {
+    name: "front / resting (all ok; one green tile brighter each second)",
+    front(s) { tiles(s, OK_TILES); },
+    back(s) { backList(s, [["GitHub", "OK", "3h"], ["Cloudflare", "OK", "3h"], ["OpenAI", "OK", "3h"], ["Claude", "OK", "3h"], ["Slack", "OK", "3h"], ["Zoom", "OK", "3h"]], "Checked 14:02"); },
+  },
+  {
+    name: "front / mixed (CF degraded, CL no data, ZM maintenance)",
+    front(s) { tiles(s, [["GH", GREEN], ["CF", AMBER], ["AI", GREEN], ["CL", GREY], ["SL", GREEN], ["ZM", BLUE]]); },
+    back(s) { backList(s, [["GitHub", "OK", "3h"], ["Cloudflare", "DEGRADED", "41m"], ["OpenAI", "OK", "3h"], ["Claude", "NO DATA", ""], ["Slack", "OK", "3h"], ["Zoom", "MAINT", "12m"]], "Checked 14:02"); },
+  },
+  {
+    name: "front / incident unacknowledged (mark + name, no scroll; cycles every 3 s)",
+    front(s) { nameLine(s, "GITHUB", "major"); },
+    back(s) { backList(s, [["GitHub", "MAJOR OUTAGE", "2m"], ["Cloudflare", "OK", "3h"], ["OpenAI", "OK", "3h"], ["Claude", "OK", "3h"], ["Slack", "OK", "3h"], ["Zoom", "OK", "3h"]], "Checked 14:02"); },
+  },
+  {
+    name: "front / incident acknowledged (OK pressed: tile stays red, LEDs stop)",
+    front(s) { tiles(s, [["GH", RED], ["CF", GREEN, "9A"], ["AI", GREEN, "9A"], ["CL", GREEN, "9A"], ["SL", GREEN, "9A"], ["ZM", GREEN, "9A"]]); },
+  },
+  {
+    name: "front / detail (wheel on Cloudflare, 4 s; short name)",
+    front(s) { nameLine(s, "CLOUDFL.", "ok"); },
+  },
+  {
+    name: "front / loading (first round not finished)",
+    front(s) { tiles(s, OK_TILES.map(([l]) => [l, DIM])); },
+  },
+  {
+    name: "front / offline (every request failed)",
+    front(s) { s.text("NO WI-FI", 36, 2, { font: "bold", color: hex(GREY), align: "center" }); },
+    back(s) { backList(s, [["GitHub", "NO DATA", ""], ["Cloudflare", "NO DATA", ""], ["OpenAI", "NO DATA", ""], ["Claude", "NO DATA", ""], ["Slack", "NO DATA", ""], ["Zoom", "NO DATA", ""]], "Checked 14:02"); },
+  },
+  {
+    name: "front / extremes (longest short name, critical)",
+    front(s) { nameLine(s, "ATLAS.", "critical"); },
+  },
+];
+
+// Back: monochrome greys only. Rows at 10 px; the footer sits under the last row.
+function backList(s, rows, footer) {
+  s.text("IS IT DOWN?", 4, 2, { font: "small", color: hex(GREY) });
+  rows.forEach(([name, word, age], i) => {
+    const y = 12 + i * 10;
+    const incident = word.includes("OUTAGE") || word === "DEGRADED";
+    s.text(name, 4, y, { font: "small", color: hex("FFFFFF") });
+    s.text(word, 62, y, { font: "small", color: hex(incident ? "FFFFFF" : GREY) });
+    if (age) s.text(age, 144, y, { font: "small", color: hex(GREY), align: "right" });
+  });
+  s.text(footer, 4, 71, { font: "small", color: hex(GREY) });
+}
+
+mount(STATES);
+</script>
+</body>
+</html>

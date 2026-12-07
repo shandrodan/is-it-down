@@ -1,0 +1,9 @@
+{
+  "format_version": 1,
+  "id": "io.github.shandrodan.is-it-down",
+  "name": "Is It Down?",
+  "version": "0.1.0",
+  "api_version": "27.14.0",
+  "description": "Watches the public status pages of the services your office uses and alerts the room.",
+  "author": "shandrodan"
+}

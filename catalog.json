@@ -1,0 +1,17 @@
+{
+  "category": "dev-monitoring",
+  "short_description": "Green when your services are up. When one breaks, the whole bar says which one.",
+  "description": "When something stops working, the first thing you do is blame your own Wi-Fi. This puts the answer on the desk. It watches the public status pages of the services you work with, and when they're all fine the whole front is just green.\n\nWhen one breaks, the front turns amber or red with its name, big enough to read from across the room. If several break at once you get one panel for each, worst first. The ones that work aren't shown, because you don't need to know about them.\n\nA new incident chimes, blinks the LEDs and lights up under Start. Press Start to say you've seen it. The colour stays until the service is back.\n\nTurn the wheel to check one service. The back screen lists all of them and how long each has been that way.\n\n## Services\n\n- Dev team: GitHub, Cloudflare, OpenAI, Claude, Slack, Zoom\n- Office: Slack, Zoom, Atlassian, Notion, Figma, Discord\n- AI: OpenAI, Claude, GitHub, Cloudflare\n\n## Settings\n\n- Which of the three sets to watch\n- Chime on or off\n- How often to check, from 2 to 15 minutes\n\nNo account, no key. It only reads the public status pages. If one of them doesn't answer, the front says 5/6 UP instead of pretending everything is fine.",
+  "changelog": "First version. A green front when everything is up, amber or red with the name when something breaks, and a chime for new incidents.",
+  "screenshots": [
+    "screenshots/front-1.png",
+    "screenshots/front-2.png",
+    "screenshots/front-4.png",
+    "screenshots/front-3.png",
+    "screenshots/front-5.png"
+  ],
+  "back_screenshots": [
+    "screenshots/back-1.png",
+    "screenshots/back-2.png"
+  ]
+}
